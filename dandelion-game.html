@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>吹蒲公英</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            overflow: hidden;
+            font-family: 'Segoe UI', sans-serif;
+            background: linear-gradient(to bottom, #87CEEB 0%, #E0F6FF 50%, #98D8AA 100%);
+            min-height: 100vh;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+        }
+        
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        #ui {
+            position: fixed;
+            top: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+            z-index: 100;
+        }
+        
+        #instructions {
+            background: rgba(255, 255, 255, 0.85);
+            padding: 10px 25px;
+            border-radius: 20px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            margin-bottom: 10px;
+        }
+        
+        #instructions h2 {
+            color: #4a7c4e;
+            font-size: 16px;
+            margin-bottom: 3px;
+        }
+        
+        #instructions p {
+            color: #666;
+            font-size: 12px;
+        }
+        
+        #blowMeter {
+            width: 150px;
+            height: 15px;
+            background: rgba(255, 255, 255, 0.5);
+            border-radius: 8px;
+            overflow: hidden;
+            margin: 8px auto;
+            border: 2px solid rgba(255,255,255,0.8);
+        }
+        
+        #blowLevel {
+            height: 100%;
+            width: 0%;
+            background: linear-gradient(90deg, #98D8AA, #4CAF50);
+            border-radius: 6px;
+            transition: width 0.1s ease;
+        }
+        
+        #seedCount {
+            color: #4a7c4e;
+            font-size: 14px;
+            font-weight: bold;
+            background: rgba(255,255,255,0.85);
+            padding: 6px 15px;
+            border-radius: 12px;
+            display: inline-block;
+        }
+        
+        #startBtn {
+            background: linear-gradient(135deg, #4CAF50, #45a049);
+            color: white;
+            border: none;
+            padding: 10px 25px;
+            font-size: 14px;
+            border-radius: 20px;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(76, 175, 80, 0.4);
+            transition: all 0.3s ease;
+            margin-top: 8px;
+        }
+        
+        #startBtn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(76, 175, 80, 0.5);
+        }
+        
+        #startBtn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
+        }
+        
+        #message {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(255, 255, 255, 0.95);
+            padding: 25px 40px;
+            border-radius: 20px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+            text-align: center;
+            z-index: 200;
+            display: none;
+        }
+        
+        #message h2 {
+            color: #4a7c4e;
+            font-size: 24px;
+            margin-bottom: 8px;
+        }
+        
+        #message p {
+            color: #666;
+            margin-bottom: 15px;
+        }
+        
+        #restartBtn {
+            background: linear-gradient(135deg, #4CAF50, #45a049);
+            color: white;
+            border: none;
+            padding: 10px 25px;
+            font-size: 14px;
+            border-radius: 20px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div id="instructions">
+            <h2>🌬️ 吹散蒲公英</h2>
+            <p>点击开始，对麦克风吹气</p>
+        </div>
+        <div id="blowMeter">
+            <div id="blowLevel"></div>
+        </div>
+        <div id="seedCount">剩余: <span id="count">0</span></div>
+        <button id="startBtn">开始游戏</button>
+    </div>
+    
+    <div id="message">
+        <h2>🎉 完成!</h2>
+        <p>你成功吹散了所有种子!</p>
+        <button id="restartBtn">再玩一次</button>
+    </div>
+    
+    <canvas id="gameCanvas"></canvas>
+    
+    <script>
+        const game = {
+            canvas: null,
+            ctx: null,
+            width: 0,
+            height: 0,
+            dandelion: null,
+            seeds: [],
+            flyingSeeds: [],
+            audioContext: null,
+            analyser: null,
+            microphone: null,
+            isRunning: false,
+            blowStrength: 0,
+            blowThreshold: 16,
+            windX: 0,
+            windY: 0,
+            time: 0
+        };
+        
+        class Dandelion {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.stemHeight = 150;
+                this.headRadius = 65;
+                this.seeds = [];
+                this.stemWave = 0;
+                this.leaves = [];
+                this.createLeaves();
+                this.createSeeds();
+            }
+            
+            createSeeds() {
+                // 蒲公英种子结构：
+                // - 种子是短针状（倒披针形），尖端汇聚于球心
+                // - 冠毛从种子另一端（基部）向外伸展，形成球形表面
+                const numSeeds = 100;
+                
+                for (let i = 0; i < numSeeds; i++) {
+                    // 球面均匀分布
+                    const phi = Math.acos(1 - 2 * (i + 0.5) / numSeeds);
+                    const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+                    
+                    const sinPhi = Math.sin(phi);
+                    const cosPhi = Math.cos(phi);
+                    
+                    // 种子尖端方向（从球心指向外）
+                    const dirX = sinPhi * Math.cos(theta);
+                    const dirY = -cosPhi; // Y轴向上
+                    const dirZ = sinPhi * Math.sin(theta);
+                    
+                    // 种子长度（短针状）
+                    const seedLength = 6 + Math.random() * 3;
+                    
+                    // 冠毛长度（从种子基部向外）
+                    const pappusLength = 30 + Math.random() * 15;
+                    
+                    this.seeds.push({
+                        id: i,
+                        // 种子尖端位置（在球心）
+                        tipX: dirX * 2,
+                        tipY: dirY * 2,
+                        tipZ: dirZ * 2,
+                        // 种子方向
+                        dirX: dirX,
+                        dirY: dirY,
+                        dirZ: dirZ,
+                        // 种子和冠毛参数
+                        seedLength: seedLength,
+                        pappusLength: pappusLength,
+                        pappusRadius: 2 + Math.random() * 1.5,
+                        attached: true,
+                        wiggle: Math.random() * Math.PI * 2,
+                        seedColor: `rgb(${100 + Math.random() * 40}, ${70 + Math.random() * 30}, ${40 + Math.random() * 20})`,
+                        pappusColor: `rgb(${240 + Math.random() * 15}, ${240 + Math.random() * 15}, ${240 + Math.random() * 15})`,
+                        depth: dirZ
+                    });
+                }
+                
+                // 按深度排序（后面的先画）
+                this.seeds.sort((a, b) => a.depth - b.depth);
+                game.seeds = this.seeds;
+                this.updateSeedCount();
+            }
+            
+            createLeaves() {
+                // 叶片：底部聚拢，向上向外散开
+                const numLeaves = 10;
+                
+                for (let i = 0; i < numLeaves; i++) {
+                    // 水平角度（360度分布）
+                    const angle = (i / numLeaves) * Math.PI * 2 + Math.random() * 0.3;
+                    // 仰角（向上散开，30-70度）
+                    const elevation = 0.5 + Math.random() * 0.4;
+                    
+                    this.leaves.push({
+                        angle: angle,
+                        elevation: elevation, // 仰角，值越大越向上
+                        length: 90 + Math.random() * 50,
+                        width: 22 + Math.random() * 12,
+                        numWaves: 5 + Math.floor(Math.random() * 4),
+                        waveOffset: Math.random() * Math.PI * 2,
+                        depth: Math.cos(angle + Math.PI / 2), // 用于排序
+                        curve: Math.random() * 12 - 6,
+                        waveAmp: 0.3 + Math.random() * 0.2 // 波状幅度
+                    });
+                }
+                
+                this.leaves.sort((a, b) => a.depth - b.depth);
+            }
+            
+            updateSeedCount() {
+                const remaining = this.seeds.filter(s => s.attached).length;
+                document.getElementById('count').textContent = remaining;
+            }
+            
+            draw(ctx, time) {
+                this.stemWave = Math.sin(time * 0.002) * 4 + game.windX * 0.8;
+                
+                // 茎的终点
+                const endX = this.x + this.stemWave * 1.2;
+                const endY = this.y - this.stemHeight;
+                
+                // 绘制后方叶片
+                this.leaves.filter(l => l.depth < -0.2).forEach(leaf => {
+                    this.drawLeaf(ctx, leaf, time);
+                });
+                
+                // 绘制茎
+                this.drawStem(ctx, endX, endY);
+                
+                // 绘制种球
+                this.drawSeedHead(ctx, time, endX, endY);
+                
+                // 绘制前方叶片
+                this.leaves.filter(l => l.depth >= -0.2).forEach(leaf => {
+                    this.drawLeaf(ctx, leaf, time);
+                });
+                
+                return { x: endX, y: endY };
+            }
+            
+            drawStem(ctx, endX, endY) {
+                ctx.strokeStyle = '#5a8c5a';
+                ctx.lineWidth = 5;
+                ctx.lineCap = 'round';
+                
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                ctx.quadraticCurveTo(
+                    this.x + this.stemWave * 0.5,
+                    this.y - this.stemHeight * 0.5,
+                    endX,
+                    endY
+                );
+                ctx.stroke();
+                
+                // 茎上的小苞叶
+                ctx.fillStyle = '#4a7c4a';
+                for (let i = 0; i < 2; i++) {
+                    const t = 0.35 + i * 0.3;
+                    const px = this.x + this.stemWave * t * 1.2;
+                    const py = this.y - this.stemHeight * t;
+                    
+                    ctx.save();
+                    ctx.translate(px, py);
+                    ctx.rotate(Math.PI * 0.4 * (i === 0 ? 1 : -1));
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, 12, 4, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+            }
+            
+            drawSeedHead(ctx, time, baseX, baseY) {
+                // 绘制所有种子（短针+冠毛）
+                this.seeds.forEach(seed => {
+                    if (seed.attached) {
+                        this.drawSeed(ctx, seed, time, baseX, baseY);
+                    }
+                });
+            }
+            
+            drawSeed(ctx, seed, time, baseX, baseY) {
+                const wiggle = Math.sin(time * 0.003 + seed.wiggle) * 1.5;
+                const wind = game.windX * 0.4;
+                
+                // 深度因子
+                const depthFactor = 0.7 + (seed.depth + 1) * 0.15;
+                const alpha = 0.65 + (seed.depth + 1) * 0.2;
+                
+                // 种子尖端位置（在球心附近）
+                const tipX = baseX + seed.tipX + wiggle;
+                const tipY = baseY + seed.tipY;
+                
+                // 种子基部位置（从尖端向外延伸）
+                const seedBaseX = tipX + seed.dirX * seed.seedLength;
+                const seedBaseY = tipY + seed.dirY * seed.seedLength;
+                
+                // 冠毛起点（种子基部）
+                const pappusStartX = seedBaseX + wiggle * 0.5;
+                const pappusStartY = seedBaseY;
+                
+                // 冠毛终点（向外延伸形成球面）
+                const pappusEndX = pappusStartX + seed.dirX * seed.pappusLength * depthFactor;
+                const pappusEndY = pappusStartY + seed.dirY * seed.pappusLength * depthFactor;
+                
+                // 绘制种子（短针状，从尖端到基部）
+                ctx.strokeStyle = seed.seedColor;
+                ctx.lineWidth = 1.5 * depthFactor;
+                ctx.lineCap = 'round';
+                
+                ctx.beginPath();
+                ctx.moveTo(tipX, tipY);
+                ctx.lineTo(seedBaseX + wiggle * 0.5, seedBaseY);
+                ctx.stroke();
+                
+                // 绘制种子尖端（聚集在中心的小点）
+                if (seed.dirY > -0.3) { // 只在前面显示
+                    ctx.fillStyle = seed.seedColor;
+                    ctx.beginPath();
+                    ctx.arc(tipX, tipY, 1.5 * depthFactor, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                
+                // 绘制冠毛（从种子基部向外辐射）
+                ctx.strokeStyle = seed.pappusColor.replace('rgb', 'rgba').replace(')', `, ${alpha})`);
+                ctx.lineWidth = 0.6;
+                
+                // 冠毛丝（从冠毛起点向外发散）
+                const filaments = 8;
+                for (let i = 0; i < filaments; i++) {
+                    const fAngle = (i / filaments) * Math.PI * 2 + seed.wiggle * 0.5;
+                    
+                    // 冠毛丝的终点（在球面上）
+                    const fEndX = pappusEndX + Math.cos(fAngle) * seed.pappusRadius * seed.pappusLength * 0.08;
+                    const fEndY = pappusEndY + Math.sin(fAngle) * seed.pappusLength * 0.05;
+                    
+                    ctx.beginPath();
+                    ctx.moveTo(pappusStartX, pappusStartY);
+                    ctx.quadraticCurveTo(
+                        (pappusStartX + fEndX) / 2 + Math.sin(time * 0.002 + fAngle) * 2,
+                        (pappusStartY + fEndY) / 2,
+                        fEndX,
+                        fEndY
+                    );
+                    ctx.stroke();
+                }
+            }
+            
+            drawLeaf(ctx, leaf, time) {
+                const wave = Math.sin(time * 0.002 + leaf.waveOffset) * 4;
+                const wind = game.windX * 0.5;
+                
+                // 叶片方向：向上向外散开
+                const dirX = Math.sin(leaf.angle) * Math.cos(leaf.elevation);
+                const dirY = -Math.sin(leaf.elevation); // Y轴向上
+                const dirZ = Math.cos(leaf.angle) * Math.cos(leaf.elevation);
+                
+                const depthAlpha = leaf.depth < -0.2 ? 0.55 : 0.85;
+                
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                // 叶片渐变
+                const gradient = ctx.createLinearGradient(0, 0, dirX * leaf.length, dirY * leaf.length);
+                gradient.addColorStop(0, `rgba(60, 110, 55, ${depthAlpha})`);
+                gradient.addColorStop(0.5, `rgba(80, 135, 65, ${depthAlpha})`);
+                gradient.addColorStop(1, `rgba(60, 110, 55, ${depthAlpha})`);
+                
+                ctx.fillStyle = gradient;
+                ctx.strokeStyle = `rgba(45, 85, 40, ${depthAlpha})`;
+                ctx.lineWidth = 1;
+                
+                // 绘制叶片
+                ctx.beginPath();
+                
+                const steps = 40;
+                const halfWidth = leaf.width / 2;
+                
+                // 从根部聚拢处开始
+                const rootX = 0;
+                const rootY = 0;
+                
+                // 上边缘（波状）
+                for (let i = 0; i <= steps; i++) {
+                    const t = i / steps;
+                    const dist = t * leaf.length;
+                    
+                    // 波状起伏
+                    const waveOffset = Math.sin(t * leaf.numWaves * Math.PI + leaf.waveOffset) * halfWidth * leaf.waveAmp;
+                    
+                    // 叶片宽度随长度减小
+                    const widthT = halfWidth * (1 - t * 0.6);
+                    
+                    // 上边缘
+                    const px = dirX * dist + wave * t + wind * t + leaf.curve * t * 0.3;
+                    const py = dirY * dist + Math.sin(t * Math.PI) * 10;
+                    const pz = dirZ * dist;
+                    
+                    // 上边缘偏移（考虑3D投影）
+                    const upperOffset = widthT + waveOffset;
+                    const pUpperX = px + Math.cos(leaf.angle) * upperOffset;
+                    const pUpperY = py;
+                    
+                    if (i === 0) {
+                        ctx.moveTo(pUpperX, pUpperY);
+                    } else {
+                        ctx.lineTo(pUpperX, pUpperY);
+                    }
+                }
+                
+                // 叶尖
+                const tipX = dirX * leaf.length + wave + wind + leaf.curve * 0.3;
+                const tipY = dirY * leaf.length;
+                ctx.lineTo(tipX, tipY);
+                
+                // 下边缘（波状，反向）
+                for (let i = steps; i >= 0; i--) {
+                    const t = i / steps;
+                    const dist = t * leaf.length;
+                    
+                    const waveOffset = Math.sin(t * leaf.numWaves * Math.PI + leaf.waveOffset) * halfWidth * leaf.waveAmp;
+                    const widthT = halfWidth * (1 - t * 0.6);
+                    
+                    const px = dirX * dist + wave * t + wind * t + leaf.curve * t * 0.3;
+                    const py = dirY * dist + Math.sin(t * Math.PI) * 10;
+                    
+                    const lowerOffset = -(widthT - waveOffset);
+                    const pLowerX = px + Math.cos(leaf.angle) * lowerOffset;
+                    const pLowerY = py;
+                    
+                    ctx.lineTo(pLowerX, pLowerY);
+                }
+                
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+                
+                // 主叶脉
+                ctx.strokeStyle = `rgba(90, 60, 40, ${depthAlpha * 0.7})`;
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(tipX, tipY);
+                ctx.stroke();
+                
+                // 侧脉
+                ctx.strokeStyle = `rgba(70, 100, 60, ${depthAlpha * 0.4})`;
+                ctx.lineWidth = 0.8;
+                
+                for (let j = 1; j <= 3; j++) {
+                    const vt = j / 4;
+                    const vx = dirX * leaf.length * vt + wave * vt + wind * vt;
+                    const vy = dirY * leaf.length * vt;
+                    const vWidth = halfWidth * (1 - vt * 0.6) * 0.5;
+                    
+                    ctx.beginPath();
+                    ctx.moveTo(vx, vy);
+                    ctx.lineTo(vx + vWidth + wave * 0.1, vy - 4);
+                    ctx.stroke();
+                    
+                    ctx.beginPath();
+                    ctx.moveTo(vx, vy);
+                    ctx.lineTo(vx - vWidth + wave * 0.1, vy - 4);
+                    ctx.stroke();
+                }
+                
+                ctx.restore();
+            }
+            
+            blowSeeds(strength) {
+                if (strength < game.blowThreshold) return;
+                
+                const blowChance = (strength - game.blowThreshold) / 100;
+                
+                this.seeds.forEach(seed => {
+                    if (seed.attached && Math.random() < blowChance * 0.018) {
+                        seed.attached = false;
+                        
+                        const endX = this.x + this.stemWave * 1.2;
+                        const endY = this.y - this.stemHeight;
+                        
+                        // 种子尖端位置
+                        const seedTipX = endX + seed.tipX;
+                        const seedTipY = endY + seed.tipY;
+                        
+                        game.flyingSeeds.push(new FlyingSeed(seedTipX, seedTipY, seed));
+                        this.updateSeedCount();
+                    }
+                });
+                
+                if (this.seeds.filter(s => s.attached).length === 0) {
+                    setTimeout(() => {
+                        if (game.flyingSeeds.length === 0) {
+                            document.getElementById('message').style.display = 'block';
+                        }
+                    }, 2000);
+                }
+            }
+        }
+        
+        class FlyingSeed {
+            constructor(x, y, seedData) {
+                this.x = x;
+                this.y = y;
+                // 从球心位置开始，初速度向上
+                this.vx = seedData.dirX * 2 + (Math.random() - 0.5) * 2;
+                this.vy = seedData.dirY * 2 - Math.random() * 1.5;
+                this.rotation = Math.random() * Math.PI * 2;
+                this.rotationSpeed = (Math.random() - 0.5) * 0.1;
+                this.seedLength = seedData.seedLength;
+                this.pappusLength = seedData.pappusLength;
+                this.pappusRadius = seedData.pappusRadius;
+                this.seedColor = seedData.seedColor;
+                this.pappusColor = seedData.pappusColor;
+                this.life = 1;
+                this.wiggle = Math.random() * Math.PI * 2;
+            }
+            
+            update(time) {
+                this.vx += game.windX * 0.015;
+                this.vy += game.windY * 0.01;
+                this.vy += 0.006; // 轻微重力
+                this.vx *= 0.993;
+                this.vy *= 0.998;
+                
+                // 漂浮
+                this.vy += Math.sin(time * 0.002 + this.wiggle) * 0.012;
+                this.vx += Math.cos(time * 0.003 + this.wiggle) * 0.006;
+                
+                this.x += this.vx;
+                this.y += this.vy;
+                this.rotation += this.rotationSpeed;
+                
+                if (this.x < -50 || this.x > game.width + 50 || 
+                    this.y > game.height + 50 || this.y < -100) {
+                    this.life = 0;
+                }
+            }
+            
+            draw(ctx, time) {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+                
+                const wiggle = Math.sin(time * 0.005 + this.wiggle) * 3;
+                
+                // 种子（短针状）
+                ctx.strokeStyle = this.seedColor;
+                ctx.lineWidth = 1.5;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(wiggle * 0.3, this.seedLength);
+                ctx.stroke();
+                
+                // 种子尖端
+                ctx.fillStyle = this.seedColor;
+                ctx.beginPath();
+                ctx.arc(0, 0, 1.2, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // 冠毛（从种子基部向外）
+                const pappusStartX = wiggle * 0.3;
+                const pappusStartY = this.seedLength;
+                const pappusEndY = pappusStartY + this.pappusLength;
+                
+                ctx.strokeStyle = this.pappusColor;
+                ctx.lineWidth = 0.6;
+                
+                const filaments = 8;
+                for (let i = 0; i < filaments; i++) {
+                    const fAngle = (i / filaments) * Math.PI * 2;
+                    const fLength = this.pappusRadius * 1.8;
+                    
+                    ctx.beginPath();
+                    ctx.moveTo(pappusStartX, pappusStartY);
+                    ctx.quadraticCurveTo(
+                        pappusStartX + Math.cos(fAngle) * fLength * 0.4,
+                        pappusStartY + fLength * 0.3,
+                        pappusStartX + Math.cos(fAngle) * fLength,
+                        pappusStartY + this.pappusLength * 0.8 + Math.sin(fAngle) * fLength * 0.4
+                    );
+                    ctx.stroke();
+                }
+                
+                ctx.restore();
+            }
+        }
+        
+        function init() {
+            game.canvas = document.getElementById('gameCanvas');
+            game.ctx = game.canvas.getContext('2d');
+            
+            resize();
+            window.addEventListener('resize', resize);
+            
+            game.dandelion = new Dandelion(game.width / 2, game.height - 60);
+            
+            drawBackground();
+            game.dandelion.draw(game.ctx, 0);
+            
+            document.getElementById('startBtn').addEventListener('click', startGame);
+            document.getElementById('restartBtn').addEventListener('click', restartGame);
+        }
+        
+        function resize() {
+            game.width = window.innerWidth;
+            game.height = window.innerHeight;
+            game.canvas.width = game.width;
+            game.canvas.height = game.height;
+            
+            if (game.dandelion) {
+                game.dandelion.x = game.width / 2;
+                game.dandelion.y = game.height - 60;
+            }
+        }
+        
+        function drawBackground() {
+            const ctx = game.ctx;
+            
+            const skyGradient = ctx.createLinearGradient(0, 0, 0, game.height * 0.7);
+            skyGradient.addColorStop(0, '#87CEEB');
+            skyGradient.addColorStop(0.5, '#B0E0E6');
+            skyGradient.addColorStop(1, '#98D8AA');
+            ctx.fillStyle = skyGradient;
+            ctx.fillRect(0, 0, game.width, game.height);
+            
+            ctx.fillStyle = '#7CB342';
+            ctx.fillRect(0, game.height - 70, game.width, 70);
+            
+            ctx.strokeStyle = '#5D8C3E';
+            ctx.lineWidth = 2;
+            for (let i = 0; i < game.width; i += 12) {
+                const h = 60 + Math.random() * 15;
+                const sway = Math.sin(game.time * 0.001 + i * 0.1) * 3;
+                ctx.beginPath();
+                ctx.moveTo(i, game.height);
+                ctx.quadraticCurveTo(i + sway, game.height - h / 2, i + sway * 2, game.height - h);
+                ctx.stroke();
+            }
+            
+            drawCloud(ctx, game.width * 0.15, game.height * 0.12, 50);
+            drawCloud(ctx, game.width * 0.75, game.height * 0.08, 70);
+            drawCloud(ctx, game.width * 0.5, game.height * 0.2, 40);
+        }
+        
+        function drawCloud(ctx, x, y, size) {
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+            ctx.beginPath();
+            ctx.arc(x, y, size * 0.5, 0, Math.PI * 2);
+            ctx.arc(x + size * 0.3, y - size * 0.2, size * 0.4, 0, Math.PI * 2);
+            ctx.arc(x + size * 0.6, y, size * 0.45, 0, Math.PI * 2);
+            ctx.arc(x + size * 0.3, y + size * 0.1, size * 0.35, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        
+        async function startGame() {
+            const startBtn = document.getElementById('startBtn');
+            startBtn.disabled = true;
+            startBtn.textContent = '启动麦克风...';
+            
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                
+                game.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                game.analyser = game.audioContext.createAnalyser();
+                game.microphone = game.audioContext.createMediaStreamSource(stream);
+                
+                game.analyser.fftSize = 256;
+                game.microphone.connect(game.analyser);
+                
+                game.isRunning = true;
+                startBtn.style.display = 'none';
+                
+                gameLoop();
+                
+            } catch (err) {
+                alert('无法访问麦克风: ' + err.message);
+                startBtn.disabled = false;
+                startBtn.textContent = '开始游戏';
+            }
+        }
+        
+        function getBlowStrength() {
+            if (!game.analyser) return 0;
+            
+            const bufferLength = game.analyser.frequencyBinCount;
+            const dataArray = new Uint8Array(bufferLength);
+            game.analyser.getByteFrequencyData(dataArray);
+            
+            let sum = 0;
+            const lowFreqEnd = Math.floor(bufferLength * 0.3);
+            for (let i = 0; i < lowFreqEnd; i++) {
+                sum += dataArray[i];
+            }
+            
+            return sum / lowFreqEnd;
+        }
+        
+        function gameLoop() {
+            if (!game.isRunning) return;
+            
+            game.time = performance.now();
+            game.blowStrength = getBlowStrength();
+            
+            const blowLevel = document.getElementById('blowLevel');
+            blowLevel.style.width = Math.min(100, (game.blowStrength / 100) * 100) + '%';
+            
+            if (game.blowStrength > game.blowThreshold) {
+                game.windX = (game.blowStrength - game.blowThreshold) * 0.04;
+                game.windY = -game.blowStrength * 0.015;
+            } else {
+                game.windX *= 0.96;
+                game.windY *= 0.96;
+            }
+            
+            game.dandelion.blowSeeds(game.blowStrength);
+            
+            game.flyingSeeds.forEach(seed => seed.update(game.time));
+            game.flyingSeeds = game.flyingSeeds.filter(seed => seed.life > 0);
+            
+            if (game.dandelion.seeds.filter(s => s.attached).length === 0 && 
+                game.flyingSeeds.length === 0) {
+                document.getElementById('message').style.display = 'block';
+            }
+            
+            drawBackground();
+            game.dandelion.draw(game.ctx, game.time);
+            game.flyingSeeds.forEach(seed => seed.draw(game.ctx, game.time));
+            
+            requestAnimationFrame(gameLoop);
+        }
+        
+        function restartGame() {
+            document.getElementById('message').style.display = 'none';
+            game.flyingSeeds = [];
+            game.windX = 0;
+            game.windY = 0;
+            game.dandelion = new Dandelion(game.width / 2, game.height - 60);
+            
+            if (!game.isRunning) {
+                startGame();
+            }
+        }
+        
+        window.onload = init;
+    </script>
+</body>
+</html>
